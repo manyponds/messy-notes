@@ -1,16 +1,45 @@
-# React + Vite
+# Messy Notes
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+Prototype for the Canvas "Mess -> Organize" notes app.
 
-Currently, two official plugins are available:
+## Read First
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Babel](https://babeljs.io/) (or [oxc](https://oxc.rs) when used in [rolldown-vite](https://vite.dev/guide/rolldown)) for Fast Refresh
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/) for Fast Refresh
+If you are working on this folder, start here instead of loading the full planning stack:
 
-## React Compiler
+1. `planning/messy-notes_context.yaml`
+2. `messy-notes/AGENTS.md`
+3. `messy-notes/CONTEXT.md`
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+These are living docs and should be updated when `messy-notes` behavior or structure changes materially.
 
-## Expanding the ESLint configuration
+Read the full planning docs only when product behavior is changing:
 
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and [`typescript-eslint`](https://typescript-eslint.io) in your project.
+- `planning/plan.md`
+- relevant `planning/plan_Q&A_round*.md`
+
+## Current Scope
+
+- Focus is on UI/UX and backend/state correctness.
+- AI improvements are deferred unless explicitly requested.
+- The app currently uses a three-pane layout:
+  - sidebar
+  - list pane
+  - detail pane
+
+## Main Files
+
+- `src/App.jsx` - app shell, routing, shortcuts
+- `src/components/` - sidebar, panes, shared UI, settings, command palette
+- `src/hooks/` - app bootstrap hooks
+- `src/lib/` - shared helpers
+- `src/styles/` - split CSS by area
+- `src/store.js` - Zustand state and persistence
+- `src/index.css` - CSS import entrypoint
+- `src/ai.js` - AI integration layer
+
+## Commands
+
+- `npm install`
+- `npm run dev`
+- `npm run lint`
+- `npm run build`

@@ -1,45 +1,45 @@
 /**
  * AI Organizing Layer
  *
- * Processes notes through Claude API to create folders, tags, and organized items.
+ * Processes messy items through Claude API to create folders and organized todos.
+ * Messy items only ever become organized TODOS (never organized notes).
  * Runs in the background with debouncing (5s after typing stops).
  */
 
 import useStore from './store'
 
-const ORGANIZE_PROMPT = `You are an AI assistant that organizes messy notes into structured folders and items.
+const ORGANIZE_PROMPT = `You are an AI assistant that organizes messy notes into structured folders and todos.
 
-Given the user's notes, analyze the content and produce:
-1. Folders categorized by PARA method:
-   - "project" = active with deadlines (e.g., Apartment Search, Chrome Extension)
-   - "area" = ongoing responsibilities (e.g., Health, Finance)
-   - "resource" = reference material (e.g., Recipes, Bookmarks)
-   - "archive" = completed/inactive
-
-2. Organized items extracted from the notes, each assigned to a folder.
+Given the user's messy notes and existing organized items, analyze the content and produce:
+1. Folders for organizing (e.g., Apartment Search, Chrome Extension, Health, Finance)
+2. Todos extracted from the notes, each assigned to a folder
+3. Sub-todos that logically belong under an existing organized item
 
 Rules:
 - Don't create too many folders (3-8 is ideal)
-- Each item should link back to its source note
-- Items should be cleaned up / structured versions of messy input
+- Each todo should link back to its source note
+- Todos should be cleaned up / actionable versions of messy input
 - Detect priorities: "urgent", "asap", "p1" → high priority
-- Detect todos (things to do) vs notes (reference info)
+- ALL organized items are TODOS — never create organized "notes"
 - If content doesn't fit any folder, leave it unorganized
 - Be smart about connecting related content across different notes
-- Keep item text concise but complete
+- Keep todo text concise but complete
+- If a todo logically fits as a sub-task of an existing organized item, set "parentItemId" to that item's ID instead of creating a new top-level todo
+- Only create sub-items under ORGANIZED items (not messy items)
 
 Respond with JSON only:
 {
   "folders": [
-    { "name": "Folder Name", "type": "project|area|resource|archive" }
+    { "name": "Folder Name" }
   ],
   "items": [
     {
-      "content": "Organized version of the content",
+      "content": "Actionable todo extracted from the content",
       "folderName": "Folder Name",
       "sourceNoteIndex": 0,
       "tags": ["tag1"],
-      "priority": "high|normal|low"
+      "priority": "high|normal|low",
+      "parentItemId": null
     }
   ]
 }
@@ -53,20 +53,32 @@ export function scheduleOrganize() {
 }
 
 export async function runOrganize() {
-  const { notes, apiKey, setIsOrganizing, aiFolders } = useStore.getState()
+  const store = useStore.getState()
+  const { items, apiKey, setIsOrganizing } = store
 
-  if (!apiKey || notes.length === 0) return
+  if (!apiKey || items.length === 0) return
 
-  // Only process notes that have content
-  const notesWithContent = notes.filter((n) => n.body && n.body.replace(/<[^>]*>/g, '').trim())
-  if (notesWithContent.length === 0) return
+  // Only process messy items that have content
+  const messyItems = items.filter((i) =>
+    i.messy && !i.archived && !i.parentItemId &&
+    i.body && i.body.replace(/<[^>]*>/g, '').trim()
+  )
+  if (messyItems.length === 0) return
 
   setIsOrganizing(true)
 
   try {
-    const notesText = notesWithContent
-      .map((n, i) => `--- Note ${i} (${n.title || 'Untitled'}) ---\n${n.body.replace(/<[^>]*>/g, '')}`)
+    const notesText = messyItems
+      .map((item, i) => `--- Note ${i} (${item.title || 'Untitled'}) ---\n${item.body.replace(/<[^>]*>/g, '')}`)
       .join('\n\n')
+
+    // Include existing organized items so AI can create sub-items under them
+    const organizedItems = items.filter((i) =>
+      !i.messy && !i.archived && !i.parentItemId && i.folderId
+    )
+    const existingContext = organizedItems.length > 0
+      ? `\n\nExisting organized items (you can create sub-todos under these by setting parentItemId):\n${organizedItems.map((i) => `- [${i.id}] ${i.title} (folder: ${store.aiFolders.find((f) => f.id === i.folderId)?.name || 'unknown'})`).join('\n')}`
+      : ''
 
     const response = await fetch('https://api.anthropic.com/v1/messages', {
       method: 'POST',
@@ -82,7 +94,7 @@ export async function runOrganize() {
         messages: [
           {
             role: 'user',
-            content: `${ORGANIZE_PROMPT}\n\nHere are the user's notes:\n\n${notesText}`,
+            content: `${ORGANIZE_PROMPT}\n\nHere are the user's notes:\n\n${notesText}${existingContext}`,
           },
         ],
       }),
@@ -98,7 +110,6 @@ export async function runOrganize() {
     const data = await response.json()
     const text = data.content?.[0]?.text || ''
 
-    // Parse JSON from response (may be wrapped in markdown code blocks)
     const jsonMatch = text.match(/\{[\s\S]*\}/)
     if (!jsonMatch) {
       console.error('AI returned no valid JSON')
@@ -107,7 +118,6 @@ export async function runOrganize() {
     }
 
     const result = JSON.parse(jsonMatch[0])
-    const store = useStore.getState()
 
     // Create/merge folders
     const folderMap = {}
@@ -118,39 +128,82 @@ export async function runOrganize() {
       if (existing) {
         folderMap[f.name] = existing.id
       } else {
-        store.addAIFolder({ name: f.name, type: f.type || 'project' })
+        const firstItemForFolder = (result.items || []).find(
+          (i) => i.folderName === f.name
+        )
+        const wsItem = firstItemForFolder
+          ? messyItems[firstItemForFolder.sourceNoteIndex]
+          : null
+        store.addAIFolder({
+          name: f.name,
+          workspace: wsItem?.workspace || null,
+        })
         const updated = useStore.getState()
         const newFolder = updated.aiFolders[updated.aiFolders.length - 1]
         folderMap[f.name] = newFolder.id
       }
     }
 
-    // Add organized items (avoid duplicates by checking content)
+    // Add organized todos (always type: 'todo')
     for (const item of result.items || []) {
       const folderId = folderMap[item.folderName]
       if (!folderId) continue
 
-      const noteId = notesWithContent[item.sourceNoteIndex]?.id
-      if (!noteId) continue
+      const sourceItem = messyItems[item.sourceNoteIndex]
+      if (!sourceItem) continue
 
       // Skip if similar item already exists
-      const existingItems = useStore.getState().organizedItems
+      const existingItems = useStore.getState().items
       const isDuplicate = existingItems.some(
         (ei) =>
           ei.folderId === folderId &&
-          ei.noteId === noteId &&
-          ei.organizedContent === item.content
+          (ei.linkedNoteIds || []).includes(sourceItem.id) &&
+          ei.title === item.content
       )
       if (isDuplicate) continue
 
-      store.addOrganizedItem({
-        folderId,
-        noteId,
-        organizedContent: item.content,
-        tags: item.tags || [],
-        priority: item.priority || 'normal',
-        status: 'open',
-      })
+      // If AI specified a parent item, validate it exists and is organized
+      const parentId = item.parentItemId || null
+      if (parentId) {
+        const parentItem = existingItems.find((ei) => ei.id === parentId)
+        if (!parentItem || parentItem.messy || !parentItem.folderId) {
+          // Invalid parent — create as top-level instead
+          store.createItem({
+            title: item.content,
+            type: 'todo',
+            messy: false,
+            folderId,
+            createdBy: 'ai',
+            linkedNoteIds: [sourceItem.id],
+            tags: item.tags || [],
+            priority: item.priority || 'normal',
+            workspace: sourceItem.workspace,
+          })
+          continue
+        }
+        // Create as sub-item under the parent
+        store.createSubItem(parentId, {
+          title: item.content,
+          type: 'todo',
+          messy: false,
+          createdBy: 'ai',
+          linkedNoteIds: [sourceItem.id],
+          tags: item.tags || [],
+          priority: item.priority || 'normal',
+        })
+      } else {
+        store.createItem({
+          title: item.content,
+          type: 'todo',
+          messy: false,
+          folderId,
+          createdBy: 'ai',
+          linkedNoteIds: [sourceItem.id],
+          tags: item.tags || [],
+          priority: item.priority || 'normal',
+          workspace: sourceItem.workspace,
+        })
+      }
     }
   } catch (err) {
     console.error('AI organize failed:', err)
