@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.5.2 — Claude Workflow Automation (2026-03-11)
+
+### Workflow
+- Added repo-local Claude instructions in `CLAUDE.md` and `.claude/agent.md`
+- New rule: after each completed change, update `CHANGELOG.md`, bump `package.json` to the matching version, and create a scoped git commit
+- Commits must include only task-related files and must not sweep in unrelated dirty work
+
+---
+
 ## v0.5.1 — Drag-to-Nest + Shift+Enter Sub-Items (2026-03-10)
 
 ### List View Interactions
